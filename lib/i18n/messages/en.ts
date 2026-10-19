@@ -1902,6 +1902,7 @@ export const enMessages = {
     "schedules.badCron": "That cron expression is not valid",
     "schedules.badDescribe": "Could not understand that time description; use a cron expression instead",
     "schedules.badDate": "Pick a valid date and time",
+    "chat.runInNewSession": "Run in new session",
 } satisfies Record<string, string>;
 
 /** Pi Web 内置英语语言包。 */

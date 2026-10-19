@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const chatSource = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+const popoverSource = await readFile(new URL("./QuoteSelectionPopover.tsx", import.meta.url), "utf8");
+const shellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+
+test("the selection toolbar offers the new-session run without needing a forked entry", () => {
+  // The two buttons before it quote into a composer and fork at an assistant
+  // entry; the selection itself is the prompt here, so any selection qualifies.
+  // v0.18.0 moved the toolbar into QuoteSelectionPopover, so the button lives
+  // there and ChatWindow only hands it the cwd and the handler.
+  const button = popoverSource.match(/\{onRunInNewSession && cwd && \([\s\S]*?chat\.runInNewSession[\s\S]*?\n      \)\}/);
+  assert.ok(button, "expected the new-session button gated on a working directory");
+  assert.ok(
+    !button[0].includes("sourceEntryId"),
+    "the new-session button must not require the selection to come from an assistant entry",
+  );
+  assert.match(
+    chatSource,
+    /<QuoteSelectionPopover[\s\S]*?onRunInNewSession=\{onRunInNewSession && /,
+    "expected ChatWindow to pass the new-session handler to the popover",
+  );
+});
+
+test("the new-session run creates the session and shows it in this window", () => {
+  const handler = shellSource.match(/const handleRunInNewSession = useCallback\([\s\S]*?\n  \}, \[handleSessionForked\]\);/);
+  assert.ok(handler, "expected the handleRunInNewSession handler");
+  assert.match(handler[0], /fetch\("\/api\/agent\/new"/);
+  assert.match(handler[0], /type: "prompt"/);
+  assert.match(handler[0], /message: prompt/);
+  // The composer's own new-session flow: select the id the server returned.
+  assert.match(handler[0], /handleSessionForked\(body\.sessionId\)/);
+  assert.ok(
+    !handler[0].includes("window.open"),
+    "the run must not open a browser window; it behaves like the sidebar's New session",
+  );
+});

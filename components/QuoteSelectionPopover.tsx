@@ -13,6 +13,10 @@ interface Props {
   chatInputRef?: RefObject<ChatInputHandle | null>;
   /** Ask in side chat; absent where a side chat cannot start (a side chat itself). */
   startSideChat?: (prompt: string, quote: string) => Promise<string | null | undefined>;
+  /** The project a new session starts in; absent before one is known. */
+  cwd?: string;
+  /** Run the selection as the prompt of a new session (a fork's convenience). */
+  onRunInNewSession?: (prompt: string, cwd: string) => Promise<void> | void;
 }
 
 /**
@@ -20,7 +24,7 @@ interface Props {
  * ChatWindow: a selection made or cleared re-renders this popover alone, never
  * the transcript, whose render grows with every loaded turn.
  */
-export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat }: Props) {
+export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat, cwd, onRunInNewSession }: Props) {
   const { t } = useI18n();
   const [quotedSelection, setQuotedSelection] = useState<{
     text: string;
@@ -144,6 +148,25 @@ export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat }: 
     }
   }, [quotedSelection, quoteSubmitting, closeQuotedSelection, startSideChat]);
 
+  // Unlike the two buttons before it, this one does not quote the text into a
+  // composer and does not need an assistant entry to fork from: the selection is
+  // the prompt of a fresh session, which the composer then shows like any other
+  // new one (running, listed in the sidebar, the selection already sent).
+  const runSelectionInNewSession = useCallback(async () => {
+    if (!quotedSelection || quoteSubmitting || !onRunInNewSession || !cwd) return;
+    setQuoteSubmitting(true);
+    setQuoteError(null);
+    try {
+      await onRunInNewSession(quotedSelection.text, cwd);
+      window.getSelection()?.removeAllRanges();
+      closeQuotedSelection();
+    } catch (error) {
+      setQuoteError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setQuoteSubmitting(false);
+    }
+  }, [onRunInNewSession, quotedSelection, quoteSubmitting, cwd, closeQuotedSelection]);
+
   if (!quotedSelection) return null;
   return createPortal(
     <div
@@ -221,6 +244,23 @@ export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat }: 
             <path d="M21 12a8 8 0 0 1-8 8H5.5a2 2 0 0 1-1.4-3.4A8 8 0 1 1 21 12z" />
           </svg>
           <span>{t("chat.askInSideChat")}</span>
+        </button>
+      )}
+      {onRunInNewSession && cwd && (
+        <button
+          type="button"
+          className="file-viewer-icon-button"
+          title={t("chat.runInNewSession")}
+          aria-label={t("chat.runInNewSession")}
+          disabled={quoteSubmitting}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => void runSelectionInNewSession()}
+          style={{ width: "auto", height: 35, flex: "0 0 auto", gap: 5, padding: "0 10px", border: "none", fontSize: 12, fontWeight: 500 }}
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M14 4h6v6M20 4l-8 8M17.5 13.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7.5a1 1 0 0 1 1-1h5.5" />
+          </svg>
+          <span>{t("chat.runInNewSession")}</span>
         </button>
       )}
       </>}
