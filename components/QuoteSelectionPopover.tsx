@@ -13,10 +13,12 @@ interface Props {
   chatInputRef?: RefObject<ChatInputHandle | null>;
   /** Ask in side chat; absent where a side chat cannot start (a side chat itself). */
   startSideChat?: (prompt: string, quote: string) => Promise<string | null | undefined>;
-  /** The project a new session starts in; absent before one is known. */
+  /** The project a new session or a scheduled task starts in; absent before one is known. */
   cwd?: string;
   /** Run the selection as the prompt of a new session (a fork's convenience). */
   onRunInNewSession?: (prompt: string, cwd: string) => Promise<void> | void;
+  /** Keep the selection as a scheduled task's prompt (Settings › Scheduled tasks). */
+  onNewScheduledTask?: (prompt: string, cwd: string) => void;
 }
 
 /**
@@ -24,7 +26,7 @@ interface Props {
  * ChatWindow: a selection made or cleared re-renders this popover alone, never
  * the transcript, whose render grows with every loaded turn.
  */
-export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat, cwd, onRunInNewSession }: Props) {
+export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat, cwd, onRunInNewSession, onNewScheduledTask }: Props) {
   const { t } = useI18n();
   const [quotedSelection, setQuotedSelection] = useState<{
     text: string;
@@ -167,6 +169,15 @@ export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat, cw
     }
   }, [onRunInNewSession, quotedSelection, quoteSubmitting, cwd, closeQuotedSelection]);
 
+  // The same selection, kept for later: Settings › Scheduled tasks opens its
+  // new-task form on it, in this session's project.
+  const scheduleSelection = useCallback(() => {
+    if (!quotedSelection || !onNewScheduledTask || !cwd) return;
+    onNewScheduledTask(quotedSelection.text, cwd);
+    window.getSelection()?.removeAllRanges();
+    closeQuotedSelection();
+  }, [onNewScheduledTask, quotedSelection, cwd, closeQuotedSelection]);
+
   if (!quotedSelection) return null;
   return createPortal(
     <div
@@ -261,6 +272,22 @@ export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat, cw
             <path d="M14 4h6v6M20 4l-8 8M17.5 13.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7.5a1 1 0 0 1 1-1h5.5" />
           </svg>
           <span>{t("chat.runInNewSession")}</span>
+        </button>
+      )}
+      {onNewScheduledTask && cwd && (
+        <button
+          type="button"
+          className="file-viewer-icon-button"
+          title={t("chat.newScheduledTask")}
+          aria-label={t("chat.newScheduledTask")}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={scheduleSelection}
+          style={{ width: "auto", height: 35, flex: "0 0 auto", gap: 5, padding: "0 10px", border: "none", fontSize: 12, fontWeight: 500 }}
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+          </svg>
+          <span>{t("chat.newScheduledTask")}</span>
         </button>
       )}
       </>}
