@@ -1903,7 +1903,9 @@ export const enMessages = {
     "schedules.badDescribe": "Could not understand that time description; use a cron expression instead",
     "schedules.badDate": "Pick a valid date and time",
     "chat.runInNewSession": "Run in new session",
+    "chat.createdSession": "Session created",
     "chat.newScheduledTask": "New scheduled task",
+    "chat.createdScheduledTask": "Task created",
 } satisfies Record<string, string>;
 
 /** Pi Web 内置英语语言包。 */
