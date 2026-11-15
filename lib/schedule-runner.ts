@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { startRpcSession } from "./rpc-manager";
-import { isDue, listSchedules, nextRunFor, pruneFinishedTasks, recordRun } from "./schedule-store";
+import { isDue, listSchedules, nextRunFor, pruneRetiredTasks, recordRun } from "./schedule-store";
 import type { ScheduledTask } from "./schedule-store";
 
 /**
@@ -17,19 +17,19 @@ import type { ScheduledTask } from "./schedule-store";
 const TICK_MS = 30_000;
 
 /**
- * How long a finished one-shot task lingers before it is swept away.
- *
- * Long enough to notice what ran, short enough that the list and
- * `schedules.json` do not grow forever. The run itself is not lost: it lives on
- * as a normal session, which is where the user looks for it anyway.
+ * How long a retired task lingers before it is swept away: 3 days for a spent
+ * one-shot task (it has no future), 10 for a paused repeating task (it may be
+ * resumed one day). See `PruneWindows`. A repeating task that is still enabled is
+ * never pruned — it is still doing work.
  */
 export const FINISHED_TASK_RETENTION_DAYS = 3;
+export const PAUSED_TASK_RETENTION_DAYS = 10;
 
 export interface ScheduleRunnerState {
   started: boolean;
   lastTickAt: string | null;
   lastError: string | null;
-  /** Removed finished one-shot tasks, so the sweep is inspectable. */
+  /** Removed retired tasks (spent one-shots, paused repeating), so the sweep is inspectable. */
   lastPrunedAt: string | null;
   prunedCount: number;
 }
@@ -109,13 +109,16 @@ export async function tickSchedules(now: Date = new Date()): Promise<string[]> {
     if (result.sessionId) started.push(result.sessionId);
   }
 
-  // Sweep finished one-shot tasks at most once a day. The tick runs every 30s,
+  // Sweep retired tasks at most once a day. The tick runs every 30s,
   // and re-reading and rewriting the store that often would be pure churn.
   const lastPruned = state.lastPrunedAt ? Date.parse(state.lastPrunedAt) : Number.NaN;
   const dayMs = 24 * 60 * 60 * 1000;
   if (Number.isNaN(lastPruned) || now.getTime() - lastPruned >= dayMs) {
     try {
-      const pruned = pruneFinishedTasks(FINISHED_TASK_RETENTION_DAYS, now);
+      const pruned = pruneRetiredTasks(
+        { oneShotDays: FINISHED_TASK_RETENTION_DAYS, pausedDays: PAUSED_TASK_RETENTION_DAYS },
+        now,
+      );
       state.lastPrunedAt = now.toISOString();
       if (pruned.length > 0) state.prunedCount += pruned.length;
     } catch (error) {

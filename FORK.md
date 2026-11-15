@@ -24,6 +24,10 @@ git diff --stat local-base..local       # 补丁改动面
    一个工作目录、一个 5 段 cron 表达式或一次性时间。每次触发都走 `startRpcSession`，也就是
    `POST /api/agent/new` 的同一个入口，所以一次运行就是一个普通会话，会出现在会话列表里并正常
    推流。计时器挂在 `instrumentation-node.ts`，不依赖浏览器标签页。
+   退役任务每天扫一次（`pruneRetiredTasks`，窗口写在 `lib/schedule-runner.ts`）：**已执行的一次性任务留 3 天**、
+   **已暂停的周期任务留 10 天**（可能还会恢复，所以宽一点），过了就从 `schedules.json` 和列表里消失；
+   **启用中的周期任务永远不扫**，没到点的未来一次性任务也不扫。窗口传 0 或负数表示「永久保留」。
+   扫描挂在 tick 里、内存里记 `lastPrunedAt`，所以服务重启后第一个 tick（30 秒内）会立即扫一次。
 2. **`fix(settings): make section tabs equal width below the cap`** — 设置页 7 个 tab 低于 128px
    上限时按各自内容宽度收缩导致宽度不一，改成 `flex: 1 1 0` 均分。
 3. **`fix(chat): show every assistant message timestamp in 24-hour time`** — 一条 assistant 消息

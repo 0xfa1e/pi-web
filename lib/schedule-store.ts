@@ -207,29 +207,52 @@ export function deleteSchedule(id: string, storePath = getScheduleStorePath()): 
 }
 
 /**
- * Drop finished one-shot tasks older than `retentionDays`.
+ * How long a retired task lingers in the store and the list.
  *
- * A spent one-shot task has no future: it cannot fire again, and the run it
- * produced lives on in the session list, which is where the user actually looks
- * for it. Keeping the row only grows `schedules.json` and the sidebar. Repeating
- * tasks are never pruned — they are still doing work.
+ * Two classes, two windows:
+ * - a spent one-shot task has no future at all, so it goes quickly;
+ * - a paused repeating task may be resumed one day, so it gets a longer grace
+ *   period. A repeating task that is still enabled is never swept — it is doing
+ *   work, whatever its last run says.
  *
- * A task that has never run yet is kept regardless of age, so a one-shot set far
- * in the future is not swept away before its moment arrives.
+ * The run itself is never lost either way: it lives on as a normal session,
+ * which is where the user actually looks for it.
  */
-export function pruneFinishedTasks(
-  retentionDays: number,
+export interface PruneWindows {
+  /** Days after its single run a one-shot task stays visible. */
+  oneShotDays: number;
+  /** Days after its last run a paused repeating task stays visible. */
+  pausedDays: number;
+}
+
+/**
+ * Drop retired tasks older than their class's window.
+ *
+ * Retired means «has no future as written»:
+ * - one-shot, already run (it cannot fire again), window `oneShotDays`;
+ * - repeating but paused (nothing will fire it again), window `pausedDays`.
+ *
+ * A one-shot that has not run yet is kept however old it is, so a task set far in
+ * the future is not swept away before its moment arrives. A non-positive window
+ * means «keep forever» for that class rather than «delete everything».
+ */
+export function pruneRetiredTasks(
+  windows: PruneWindows,
   now: Date = new Date(),
   storePath = getScheduleStorePath(),
 ): string[] {
-  if (!(retentionDays > 0)) return [];
-  const cutoff = now.getTime() - retentionDays * 24 * 60 * 60 * 1000;
-  const tasks = listSchedules(storePath);
+  const oneShotWindow = windowCutoff(windows.oneShotDays, now);
+  const pausedWindow = windowCutoff(windows.pausedDays, now);
+  if (oneShotWindow === null && pausedWindow === null) return [];
 
+  const tasks = listSchedules(storePath);
   const removed: string[] = [];
   const kept = tasks.filter((task) => {
-    const finished = task.runOnceAt !== null && task.runCount > 0;
-    if (!finished) return true;
+    const isOneShot = task.runOnceAt !== null;
+    const cutoff = isOneShot ? oneShotWindow : pausedWindow;
+    if (cutoff === null) return true;
+    if (isOneShot && task.runCount === 0) return true;
+    if (!isOneShot && task.enabled) return true;
     const stamp = task.lastRunAt ?? task.updatedAt;
     const at = Date.parse(stamp);
     if (Number.isNaN(at)) return true;
@@ -240,6 +263,12 @@ export function pruneFinishedTasks(
 
   if (removed.length > 0) writeStore(storePath, kept);
   return removed;
+}
+
+/** `null` when the window says «keep forever». */
+function windowCutoff(days: number, now: Date): number | null {
+  if (!(days > 0)) return null;
+  return now.getTime() - days * 24 * 60 * 60 * 1000;
 }
 
 /** Record the outcome of a run; the scheduler uses this to advance the task. */
