@@ -633,6 +633,8 @@ export const zhTWLocale: LocalePlugin = {
     "sidebar.noSessions": "找不到工作階段",
     "sidebar.agentRunning": "Agent 執行中…",
     "sidebar.agentAwaitingInput": "Agent 等待你的輸入",
+    "sidebar.runFailed": "上次執行失敗",
+    "sidebar.runFailedWith": "上次執行失敗：{error}",
     "sidebar.newActivity": "有新活動",
     "sidebar.newSessionActivity": "工作階段有新活動",
     "sidebar.deleteSession": "刪除 {title}？",

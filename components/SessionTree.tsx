@@ -622,8 +622,8 @@ const SessionRowView = memo(function SessionRowView({
   const tooltip = `${title}\n${projectPart}${details} · ${formatRelativeTime(root.modified, locale, nowDate)}${branch ? ` · ⑂ ${branch}` : ""}`;
 
   // The right column says the one thing worth knowing: awaiting input, else
-  // running, else unread, else when (a pinned or recent row names its project
-  // instead).
+  // running, else a failed last run, else unread, else when (a pinned or recent
+  // row names its project instead).
   // An archived row shows its family's time like every row, never the archive
   // time: an old session archived today read as "just now" (#1351).
   // Nothing sits before the title, so it gets the room.
@@ -641,6 +641,14 @@ const SessionRowView = memo(function SessionRowView({
     meta = <SpinnerIcon size={12} label={t("sidebar.agentRunning")} />;
     metaState = " is-running";
     metaTitle = t("sidebar.agentRunning");
+  } else if (status.errored) {
+    // The session's newest reply is a failed run (pi's own stop reason, the one
+    // the chat shows in red): the dot a finished run leaves behind, in red, and
+    // what pi said in the tooltip. The next run replaces it.
+    const label = t("sidebar.runFailed");
+    meta = <span className="session-tree-failed" role="img" aria-label={label} />;
+    metaState = " is-failed";
+    metaTitle = root.lastError ? t("sidebar.runFailedWith", { error: root.lastError }) : label;
   } else if (status.unread) {
     meta = <span className="session-tree-unread" role="img" aria-label={t("sidebar.newSessionActivity")} />;
     metaState = " is-unread";
@@ -862,12 +870,13 @@ export function DeleteConfirm({
 }
 
 /**
- * Spinner + count, amber dot + count (awaiting input) and dot + count; the
- * label carries the count for screen readers. Also a project's badge in the
- * project menus (ProjectWorktreePicker), which counts no awaiting.
+ * Spinner + count, amber dot + count (awaiting input), red dot + count (a
+ * failed last run) and dot + count; the label carries the count for screen
+ * readers. Also a project's badge in the project menus
+ * (ProjectWorktreePicker), which counts neither awaiting nor failures.
  */
-export function ActivitySummary({ running, awaiting = 0, unread, t }: { running: number; awaiting?: number; unread: number; t: Translate }) {
-  if (running === 0 && awaiting === 0 && unread === 0) return null;
+export function ActivitySummary({ running, awaiting = 0, errored = 0, unread, t }: { running: number; awaiting?: number; errored?: number; unread: number; t: Translate }) {
+  if (running === 0 && awaiting === 0 && errored === 0 && unread === 0) return null;
   return (
     <span className="session-tree-summary">
       {running > 0 && (
@@ -890,6 +899,17 @@ export function ActivitySummary({ running, awaiting = 0, unread, t }: { running:
         >
           <span className="session-tree-summary-dot is-awaiting" />
           {awaiting}
+        </span>
+      )}
+      {errored > 0 && (
+        <span
+          className="session-tree-summary-failed"
+          role="img"
+          title={t("sidebar.runFailed")}
+          aria-label={`${t("sidebar.runFailed")} (${errored})`}
+        >
+          <span className="session-tree-summary-dot is-failed" />
+          {errored}
         </span>
       )}
       {unread > 0 && (
@@ -992,7 +1012,7 @@ const GroupRowView = memo(function GroupRowView({
         <ChevronIcon size={12} strokeWidth={3} className={`session-tree-chevron${expanded ? " is-open" : ""}`} />
         <span className="session-tree-group-name">{project.name}</span>
         {project.pinned && <PinIcon size={10} className="session-tree-group-pin" label={t("sidebar.pinnedProject")} />}
-        {!expanded && <ActivitySummary running={row.running} awaiting={row.awaiting} unread={row.unread} t={t} />}
+        {!expanded && <ActivitySummary running={row.running} awaiting={row.awaiting} errored={row.errored} unread={row.unread} t={t} />}
       </button>
       <span className="session-tree-group-actions">
         <button
@@ -1083,6 +1103,14 @@ const PlainRowView = memo(function PlainRowView({
                 role="img"
                 title={t("sidebar.agentAwaitingInput")}
                 aria-label={`${t("sidebar.agentAwaitingInput")} (${row.awaiting})`}
+              />
+            )}
+            {row.collapsed && row.errored > 0 && (
+              <span
+                className="session-tree-pinned-dot is-failed"
+                role="img"
+                title={t("sidebar.runFailed")}
+                aria-label={`${t("sidebar.runFailed")} (${row.errored})`}
               />
             )}
             {row.collapsed && row.unread > 0 && (

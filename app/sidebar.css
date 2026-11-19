@@ -180,6 +180,10 @@
   background: #d97706;
 }
 
+.session-tree-pinned-dot.is-failed {
+  background: #ef4444;
+}
+
 /* Session row: title, branch, time; actions take the time's place on
    hover. Hover and selection are a rounded box inset from the sidebar's
    edges, never a full-width band. The title starts in the text column,
@@ -316,6 +320,18 @@ a.session-tree-main {
     transform: scale(1.6);
     opacity: 0;
   }
+}
+
+/* A run that ended in an error (pi's own stop reason, the one the chat shows in
+   red): the finished row's dot, in that red, without the unread ring. It is a
+   fact about what is in the session, not a live call, so it does not breathe;
+   the next run's reply takes it away. */
+.session-tree-failed {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ef4444;
 }
 
 /* Titles are the content: the text color, the file tree's 12px (13px on a
@@ -775,6 +791,7 @@ a.session-tree-main {
 
 .session-tree-summary-running,
 .session-tree-summary-awaiting,
+.session-tree-summary-failed,
 .session-tree-summary-unread {
   display: inline-flex;
   align-items: center;
@@ -795,6 +812,10 @@ a.session-tree-main {
 
 .session-tree-summary-dot.is-awaiting {
   background: #d97706;
+}
+
+.session-tree-summary-dot.is-failed {
+  background: #ef4444;
 }
 
 /* No gap: each button's hit box brings its 2px (as a session row's do). */

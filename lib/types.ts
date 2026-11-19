@@ -282,6 +282,12 @@ export interface SessionInfo {
   modified: string;
   messageCount: number;
   firstMessage: string;
+  /**
+   * The newest assistant message ended on pi's own `error` stop reason: what pi
+   * said about it (`""` when it wrote no message), for the sidebar's failed-run
+   * dot and its tooltip. The next run replaces it.
+   */
+  lastError?: string;
   /** True while the sidebar has only header/stat metadata for this session. */
   detailsPending?: boolean;
   parentSessionId?: string; // source session for a fork, or parent session for a subagent or side chat

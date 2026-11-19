@@ -1906,6 +1906,8 @@ export const enMessages = {
     "chat.createdSession": "Session created",
     "chat.newScheduledTask": "New scheduled task",
     "chat.createdScheduledTask": "Task created",
+    "sidebar.runFailed": "Last run failed",
+    "sidebar.runFailedWith": "Last run failed: {error}",
 } satisfies Record<string, string>;
 
 /** Pi Web 内置英语语言包。 */

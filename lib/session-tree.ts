@@ -73,20 +73,21 @@ export const PINNED_MORE_KEY = "pinned";
  * (`customName`, from its group menu's Rename…), else its folder's name.
  */
 export interface SidebarProject { key: string; root: string; name: string; customName: string | null; pinned: boolean; current: boolean }
-export interface SidebarFamilyStatus { running: boolean; awaiting: boolean; unread: boolean; selected: boolean; transient: boolean }
+export interface SidebarFamilyStatus { running: boolean; awaiting: boolean; errored: boolean; unread: boolean; selected: boolean; transient: boolean }
 /** Where a session row is: the pinned section, its project's group, the recent list, the archive view. */
 export type SessionRowContext = "pinned" | "group" | "recent" | "archive";
 
 // A folded header's counts follow its rows' right column: a family awaiting
-// input counts as awaiting, not running.
+// input counts as awaiting, not running; a family whose last run failed counts
+// as failed, not running.
 export type SidebarRow =
-  | { kind: "pinned-header"; key: "pinned-header"; count: number; collapsed: boolean; running: number; awaiting: number; unread: number }
+  | { kind: "pinned-header"; key: "pinned-header"; count: number; collapsed: boolean; running: number; awaiting: number; errored: number; unread: number }
   | { kind: "session"; key: string; family: SessionFamily; context: SessionRowContext; project: SidebarProject; status: SidebarFamilyStatus }
   | { kind: "pinned-more"; key: "pinned-more"; hidden: number; canShowLess: boolean; nextShown: number }
-  | { kind: "group"; key: string; project: SidebarProject; expanded: boolean; running: number; awaiting: number; unread: number }
+  | { kind: "group"; key: string; project: SidebarProject; expanded: boolean; running: number; awaiting: number; errored: number; unread: number }
   | { kind: "group-more"; key: string; projectKey: string; hidden: number; canShowLess: boolean; nextShown: number }
   | { kind: "group-empty"; key: string; project: SidebarProject }
-  | { kind: "recent-header"; key: `recent:${RecentSection}`; section: RecentSection; count: number; collapsed: boolean; running: number; awaiting: number; unread: number }
+  | { kind: "recent-header"; key: `recent:${RecentSection}`; section: RecentSection; count: number; collapsed: boolean; running: number; awaiting: number; errored: number; unread: number }
   | { kind: "spacer"; key: "top-spacer" | "pinned-spacer" | "footer-spacer" | `group-spacer:${string}` | `recent-spacer:${RecentSection}` }
   | { kind: "footer-open"; key: "footer-open" }
   | { kind: "footer-archived"; key: "footer-archived"; count: number }
@@ -278,28 +279,36 @@ export function forgetKeptOpenGroups(keptOpen: ReadonlySet<string>, keys: readon
 }
 
 function familyStatus(family: SessionFamily, input: FamilyFlagsInput): SidebarFamilyStatus {
+  const running = anyMemberIn(family, input.runningIds);
   return {
-    running: anyMemberIn(family, input.runningIds),
+    running,
     awaiting: input.awaitingIds ? anyMemberIn(family, input.awaitingIds) : false,
+    // The newest reply in the family's root failed; a run under way is not past
+    // yet, so it holds the slot (its own spinner) until it ends.
+    errored: !running && family.root.lastError !== undefined,
     unread: anyMemberIn(family, input.unreadIds),
     selected: isMember(family, input.selectedSessionId),
     transient: family.root.transient === true,
   };
 }
 
+/** What a folded header says about its families, in the rows' right-column order. */
 function activityCounts(
   families: readonly SessionFamily[],
   input: Pick<SessionTreeInput, "runningIds" | "awaitingIds" | "unreadIds">,
-): { running: number; awaiting: number; unread: number } {
+): { running: number; awaiting: number; errored: number; unread: number } {
   let running = 0;
   let awaiting = 0;
+  let errored = 0;
   let unread = 0;
   for (const family of families) {
+    const runs = anyMemberIn(family, input.runningIds);
     if (input.awaitingIds && anyMemberIn(family, input.awaitingIds)) awaiting++;
-    else if (anyMemberIn(family, input.runningIds)) running++;
+    else if (runs) running++;
+    else if (family.root.lastError !== undefined) errored++;
     if (anyMemberIn(family, input.unreadIds)) unread++;
   }
-  return { running, awaiting, unread };
+  return { running, awaiting, errored, unread };
 }
 
 function familyProjectKey(family: SessionFamily): string {
@@ -369,15 +378,21 @@ function sessionRow(
 
 /**
  * The first `limit` families, the `shown` positions "show more" opened past
- * them, and any later family that is running, unread or selected (sorted
- * order kept). Positions, not a budget: a family that turns selected, unread
- * or running inside the window keeps its place and frees nothing, so picking
- * the last revealed row never brings in an older one below it. `revealed`
- * counts the rows only the window shows (what "show less" would fold);
- * `nextShown` is the window a "show more" click opens, decided at the click:
- * SHOW_MORE_STEP more hidden families past this one (those that show anyway
- * do not use up the click), or all that are left, and a long project never
- * mounts all of its rows at once.
+ * them, and any later family that is running, awaiting input, unread, selected
+ * or whose last run failed (sorted order kept). Positions, not a budget: a
+ * family that turns selected, unread or running inside the window keeps its
+ * place and frees nothing, so picking the last revealed row never brings in an
+ * older one below it. `revealed` counts the rows only the window shows (what
+ * "show less" would fold); `nextShown` is the window a "show more" click
+ * opens, decided at the click: SHOW_MORE_STEP more hidden families past this
+ * one (those that show anyway do not use up the click), or all that are left,
+ * and a long project never mounts all of its rows at once.
+ *
+ * A failure shows for a reason running and unread do not: those clear
+ * themselves, a failure waits for the next run in that session. It is here
+ * because the group's badge counts every failed family, hidden or not, and a
+ * count with no row behind it is worse than the extra row; a session the user
+ * resumes or archives leaves the set.
  */
 function visibleFamilies(
   families: readonly SessionFamily[],
@@ -388,7 +403,7 @@ function visibleFamilies(
   const flagged = families.map((family, index) => {
     if (index < limit) return false;
     const status = familyStatus(family, input);
-    return status.running || status.unread || status.selected;
+    return status.running || status.errored || status.unread || status.selected;
   });
   const end = limit + shown;
   let revealed = 0;
@@ -531,8 +546,8 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
       .map((family, index) => ({ family, index }))
       .sort((a, b) => compareDesc(pinnedAt(a.family), pinnedAt(b.family)) || a.index - b.index)
       .map(({ family }) => family);
-    const { running, awaiting, unread } = activityCounts(sorted, input);
-    rows.push({ kind: "pinned-header", key: "pinned-header", count: sorted.length, collapsed: input.pinnedCollapsed, running, awaiting, unread });
+    const { running, awaiting, errored, unread } = activityCounts(sorted, input);
+    rows.push({ kind: "pinned-header", key: "pinned-header", count: sorted.length, collapsed: input.pinnedCollapsed, running, awaiting, errored, unread });
     if (!input.pinnedCollapsed) {
       const { visible, revealed, nextShown } = visibleFamilies(sorted, PINNED_VISIBLE_LIMIT, shownMoreFor(input.moreShown, PINNED_MORE_KEY), input);
       for (const family of visible) {
@@ -607,8 +622,8 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
     if (index > 0) rows.push({ kind: "spacer", key: `group-spacer:${project.key}` });
     const groupFamilies = projectFamilies.get(project.key) ?? [];
     const expanded = isGroupExpanded(project, input.groupExpansion);
-    const { running, awaiting, unread } = activityCounts(groupFamilies, input);
-    rows.push({ kind: "group", key: `group:${project.key}`, project, expanded, running, awaiting, unread });
+    const { running, awaiting, errored, unread } = activityCounts(groupFamilies, input);
+    rows.push({ kind: "group", key: `group:${project.key}`, project, expanded, running, awaiting, errored, unread });
 
     if (expanded) {
       if (groupFamilies.length === 0) {

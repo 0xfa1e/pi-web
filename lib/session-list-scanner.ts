@@ -29,6 +29,11 @@ export interface ScannedSessionInfo {
 	modified: Date;
 	messageCount: number;
 	firstMessage: string;
+	/**
+	 * The newest assistant message ended on pi's `error` stop reason; its
+	 * `errorMessage`, truncated for the row's tooltip (`""` when pi wrote none).
+	 */
+	lastError?: string;
 	parentSessionPath?: string;
 	/** True when only header/stat metadata was available for this listing. */
 	detailsPending?: boolean;
@@ -72,7 +77,9 @@ type RawEntry = Record<string, unknown>;
 
 // Bump on any change to what foldEntry() counts: a resumed scan adds to totals
 // counted under the rules its prefix was scanned with.
-const INDEX_FORMAT_VERSION = 1;
+const INDEX_FORMAT_VERSION = 2;
+/** A row's tooltip says why its last run failed; the index keeps a summary. */
+const MAX_ERROR_MESSAGE_CHARS = 200;
 /** A trailing throttle: a run's rescans rewrite the index once per window. */
 const INDEX_PERSIST_DELAY_MS = 5_000;
 const RESUME_SAMPLE_BYTES = 512;
@@ -240,6 +247,10 @@ interface ScanTotals {
 	messageCount: number;
 	firstMessage: string;
 	lastActivityTime?: number;
+	/** The newest assistant message ended on pi's `error` stop reason. */
+	runFailed?: boolean;
+	/** What pi said about it, before truncation. */
+	errorMessage?: string;
 }
 
 function readHeader(entry: RawEntry, head: Buffer | undefined): SessionHeader {
@@ -272,7 +283,6 @@ function foldEntry(totals: ScanTotals, entry: RawEntry): void {
 		totals.lastActivityTime = Math.max(totals.lastActivityTime ?? 0, activityTime);
 	}
 
-	if (totals.firstMessage) return;
 	const message = entry.message as RawEntry | undefined;
 	if (
 		!message ||
@@ -280,8 +290,27 @@ function foldEntry(totals: ScanTotals, entry: RawEntry): void {
 		!("content" in message)
 	)
 		return;
-	if (message.role !== "user") return;
+	// The row's failed-run dot is pi's verdict on its newest reply, never a
+	// guess made from the text: an assistant message decides it, and the next
+	// user message — the next run — clears it.
+	if (message.role === "assistant") {
+		totals.runFailed = message.stopReason === "error";
+		totals.errorMessage = typeof message.errorMessage === "string" ? message.errorMessage : undefined;
+	} else if (message.role === "user") {
+		totals.runFailed = false;
+		totals.errorMessage = undefined;
+	}
+	if (totals.firstMessage || message.role !== "user") return;
 	totals.firstMessage = extractTextContent(message);
+}
+
+/** `message` cut to a row's tooltip size, never inside a character. */
+function errorTextOf(message: string | undefined): string {
+	if (!message) return "";
+	const characters = [...message];
+	return characters.length > MAX_ERROR_MESSAGE_CHARS
+		? `${characters.slice(0, MAX_ERROR_MESSAGE_CHARS - 1).join("")}…`
+		: message;
 }
 
 function sampleCheck(head: Buffer, tail: Buffer): string {
@@ -421,6 +450,8 @@ async function scanSessionFile(
 			totals.messageCount = info.messageCount;
 			totals.firstMessage = resume.hasFirstMessage ? info.firstMessage : "";
 			totals.lastActivityTime = resume.lastActivityTime;
+			totals.runFailed = info.lastError !== undefined;
+			totals.errorMessage = info.lastError;
 		}
 
 		let restCounted = false;
@@ -467,6 +498,7 @@ async function scanSessionFile(
 				modified,
 				messageCount: totals.messageCount,
 				firstMessage: totals.firstMessage || "(no messages)",
+				...(totals.runFailed ? { lastError: errorTextOf(totals.errorMessage) } : {}),
 			},
 			// An inode of 0 (no stable one on this filesystem) never resumes.
 			resume: head && headerEnd > 0 && !restCounted && stats.ino > 0
@@ -584,6 +616,7 @@ function loadPersistedIndex(): void {
 				(info.name !== undefined && typeof info.name !== "string") ||
 				(info.parentSessionPath !== undefined && typeof info.parentSessionPath !== "string") ||
 				typeof info.messageCount !== "number" || !Number.isSafeInteger(info.messageCount) || info.messageCount < 0 ||
+				(info.lastError !== undefined && typeof info.lastError !== "string") ||
 				typeof info.created !== "string" || typeof info.modified !== "string"
 			) continue;
 			const created = new Date(info.created);
@@ -599,6 +632,7 @@ function loadPersistedIndex(): void {
 					parentSessionPath: info.parentSessionPath,
 					firstMessage: info.firstMessage,
 					messageCount: info.messageCount,
+					...(typeof info.lastError === "string" ? { lastError: info.lastError } : {}),
 					created,
 					modified,
 				},
