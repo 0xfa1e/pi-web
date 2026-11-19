@@ -54,6 +54,16 @@ git diff --stat local-base..local       # 补丁改动面
 6. **`feat(chat): copy the selected text from the selection toolbar`** — 浮动按钮行末尾加「复制」：
    把选中文字写进剪贴板，按钮短暂显示「已复制」，工具栏不关闭（其他按钮仍可点）。复用
    `lib/clipboard.ts` 的 `copyText`，i18n 复用 `i18n.copy` / `i18n.copied`。
+7. **`feat(sidebar): mark a session whose last run failed`** — 侧边栏多一个状态：**上一次运行以 pi 自己的
+   `error` 停止理由结束**的会话，在时间的位置显示红点（`#ef4444`，6px，不呼吸 —— 它是事实不是过程），
+   鼠标悬停显示 pi 写的 `errorMessage`。之前这种会话和「跑完停下」长得一模一样：转圈消失，什么也没留下。
+   状态优先级：等待输入 → 运行中 → 上次失败 → 未读 → 时间；折叠的分组/置顶标题用同一顺序汇总计数，
+   和 running/unread 一样，窗口外的失败会话也会显示出来（标题上的计数不能没有对应的行）。
+   数据全来自协议里已有的东西，纯展示层：扫描器顺手记下最新一条 assistant 消息的 `stopReason` /
+   `errorMessage`（`INDEX_FORMAT_VERSION` 2），`SessionInfo.lastError` 带到侧边栏；**只有 `error` 算失败，
+   `aborted`（用户自己按停）不算**；下一条用户消息就是下一轮，会把它清掉。
+   改动面：`lib/session-list-scanner.ts`、`lib/session-reader.ts`、`lib/session-tree.ts`、`components/SessionTree.tsx`、
+   `app/sidebar.css`、`lib/types.ts`（+ 三个 i18n 表里的 `sidebar.runFailed` / `sidebar.runFailedWith`）。
 
 ### 为什么上游不收（PR #1105，2026-10-09，agegr 亲答）
 
@@ -67,15 +77,19 @@ git diff --stat local-base..local       # 补丁改动面
 
 ### 改动面
 
-以 `v0.17.0` 为基准，只**修改**了 12 个文件，其余都是新增：
+以 `v0.17.0` 为基准，**修改**了 21 个文件（其余都是新增）：
 
 ```
 AGENTS.md                           app/settings.css
-components/AppShell.tsx             components/ChatWindow.tsx
-components/MermaidBlock.tsx         components/MessageView.tsx
-components/SettingsPanel.tsx
-instrumentation-node.ts             lib/settings-navigation.ts
-lib/i18n/messages/{en,zh-CN,zh-TW}.ts
+app/sidebar.css                     components/AppShell.tsx
+components/ChatWindow.tsx           components/MermaidBlock.tsx
+components/MessageView.tsx          components/SessionSidebar.test.mjs
+components/SessionTree.tsx          components/SettingsPanel.tsx
+instrumentation-node.ts             lib/i18n/messages/{en,zh-CN,zh-TW}.ts
+lib/session-list-scanner.test.mjs   lib/session-list-scanner.ts
+lib/session-reader.ts               lib/session-tree.test.mjs
+lib/session-tree.ts                 lib/settings-navigation.ts
+lib/types.ts
 ```
 
 新增：`app/api/schedules/`、`components/SchedulesConfig.tsx`、`lib/schedule-{cron,runner,store}.ts`、
