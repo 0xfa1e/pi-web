@@ -43,6 +43,9 @@ git diff --stat local-base..local       # 补丁改动面
    所以文件查看器里同样的 `CodeBlock` 不会长出这两个按钮。
    注意：v0.15.0 起上游删掉了自己的「Ask in new chat」（`onAskInNewChat` / `handleAskInNewChat`，
    改成引号按钮只是往输入框塞一段 blockquote），这条补丁的按钮因此排在「引用 / 在侧聊询问」之后。
+   注意（v0.18.0）：工具栏本身搬进了 `components/QuoteSelectionPopover.tsx`，所以补丁 4/5/6 的按钮、
+   状态和 callback 现在都在那个组件里，ChatWindow 只负责传 `cwd` / `onRunInNewSession` /
+   `onNewScheduledTask`（详见下面坑 0）。
    代码块上的两个按钮点完后会短暂变成「已新建会话」/「已新建任务」（`DONE_FLASH_MS = 2000`，和
    「复制」→「已复制」同一套手感）；会话那个只在 `/api/agent/new` 真的返回 sessionId 之后才变，
    失败就保持原样并 `console.error`（没有弹层可以报错）。
@@ -77,27 +80,49 @@ git diff --stat local-base..local       # 补丁改动面
 
 ### 改动面
 
-以 `v0.17.0` 为基准，**修改**了 21 个文件（其余都是新增）：
+以 `v0.18.0` 为基准，**修改**了 22 个文件（其余都是新增）：
 
 ```
-AGENTS.md                           app/settings.css
-app/sidebar.css                     components/AppShell.tsx
-components/ChatWindow.tsx           components/MermaidBlock.tsx
-components/MessageView.tsx          components/SessionSidebar.test.mjs
-components/SessionTree.tsx          components/SettingsPanel.tsx
-instrumentation-node.ts             lib/i18n/messages/{en,zh-CN,zh-TW}.ts
-lib/session-list-scanner.test.mjs   lib/session-list-scanner.ts
-lib/session-reader.ts               lib/session-tree.test.mjs
-lib/session-tree.ts                 lib/settings-navigation.ts
+AGENTS.md                            app/settings.css
+app/sidebar.css                      components/AppShell.tsx
+components/ChatWindow.tsx            components/MermaidBlock.tsx
+components/MessageView.tsx           components/QuoteSelectionPopover.tsx
+components/SessionSidebar.test.mjs   components/SessionTree.tsx
+components/SettingsPanel.tsx         instrumentation-node.ts
+lib/i18n/messages/{en,zh-CN,zh-TW}.ts
+lib/session-list-scanner.test.mjs    lib/session-list-scanner.ts
+lib/session-reader.ts                lib/session-tree.test.mjs
+lib/session-tree.ts                  lib/settings-navigation.ts
 lib/types.ts
 ```
 
 新增：`app/api/schedules/`、`components/SchedulesConfig.tsx`、`lib/schedule-{cron,runner,store}.ts`、
 `components/selection-actions.tsx`、`components/ChatWindow.selection-actions.test.mjs`，外加本 fork
-自己的 `scripts/local-deploy.sh` / `local-launchd-start.sh`。**冲突只会落在那 12 个文件里**，其中 `lib/settings-navigation.ts`、
+自己的 `scripts/local-deploy.sh` / `local-launchd-start.sh`。**冲突只会落在上面那 22 个文件里**，其中 `lib/settings-navigation.ts`、
 `instrumentation-node.ts`、`AGENTS.md`、`components/selection-actions.tsx` 上游几乎不动。
+（`components/QuoteSelectionPopover.tsx` 自 v0.18.0 起才进这份清单：上游把选中文字工具栏抽成了独立组件，
+我们三个读选中文字的补丁从「改 ChatWindow」变成「改这个组件」，见坑 0。）
 
 ### 同步上游时已知的坑（每次 rebase 都看一遍）
+
+0. **`components/QuoteSelectionPopover.tsx` → 选中文字工具栏已经不是 ChatWindow 的一部分**（v0.18.0 实测）。
+   上游 `1e535737 perf(chat): keep text selection fast in long transcripts` 把整段工具栏连同它的状态
+   （`quotedSelection` / `quoteInputOpen` / `quoteSubmitting` / `quoteError` / `quotePopoverRef` /
+   `quoteChatInputRef` / `closeQuotedSelection`）搬进了新组件 `QuoteSelectionPopover`，ChatWindow 只剩
+   `<QuoteSelectionPopover rootRef={…} chatInputRef={…} startSideChat={…} />`。
+   我们的补丁 4 / 5 / 6 原来都是往 ChatWindow 里那段 JSX 加按钮 + 加 `useCallback`，rebase 时**三个提交
+   各冲突一次，而且「我们那边」整块都是死代码**（引用的状态已不在 ChatWindow 作用域里）。正确解法：
+   - ChatWindow 侧：取上游那三行，追加 `cwd={session?.cwd ?? newSessionCwd ?? undefined}`、
+     `onRunInNewSession={…}`、`onNewScheduledTask={onNewScheduledTask}`；解锁音频那个副作用
+     （`unlockAudio?.()`）用一层内联 async 包装留在 ChatWindow，不往组件里传回调。
+   - `QuoteSelectionPopover.tsx` 侧：加 `cwd?` / `onRunInNewSession?` / `onNewScheduledTask?` 三个 props，
+     把 `runSelectionInNewSession` / `scheduleSelection` / `copySelection` 三个 callback 和三个按钮搬进组件，
+     `const cwd = session?.cwd ?? newSessionCwd` 换成直接用 `props.cwd`；`copyText` 的 import 也搬进来。
+   - 测试跟着搬家：`components/ChatWindow.selection-actions.test.mjs` 里断言按钮 markup 的用例原来读
+     `ChatWindow.tsx`，改成读 `QuoteSelectionPopover.tsx`，并**额外断言 ChatWindow 把 handler 传了进去**
+     （否则「组件里有按钮、但没人接线」这种断链测试照样绿）。
+   - 自查：`git grep -n "quotedSelection\|quoteCopied" components/ChatWindow.tsx` 应当**一条都没有**；
+     有残留就是「我们那边」被抄回来了，`tsc` 会报那几个名字不存在。
 
 1. **`components/AppShell.tsx` → `handleOpenSession` 会被上游删掉**（实测于 v0.12.1）。上游
    `311a901 feat(agents): view sub-agent work in a right-panel tab` 把 `onOpenSession` 换成了
@@ -118,8 +143,10 @@ lib/types.ts
    补丁 4 那次我按规矩取了上游行，是对的；补丁 5 那次图省事取了冲突里“我们那边”的整行（= 基于 v0.15.0
    的旧行），于是 `onSessionEnded` **被静默丢掉**，`tsc` 才报 `TS18004: No value exists in scope for the
    shorthand property 'onSessionEnded'`。规矩就一条：**每次都从上游那一行重抄一遍，再插我们两个字段**，
-   不要拿“我们那边”的行当底稿；改完顺手 `git diff v0.17.0..local -- components/ChatWindow.tsx` 扫一眼
+   不要拿“我们那边”的行当底稿；改完顺手 `git diff v0.18.0..local -- components/ChatWindow.tsx` 扫一眼
    props 行，注释字段一个都不能比上游少。
+   v0.18.0 实测：这一行**自动合并通过了**（上游没在这期间改 props 签名，我们的 hunk 直接应用）。
+   所以这条坑现在的判断方式是「看 tsc」，不是「看有没有冲突」。
 3. **`components/ChatWindow.tsx` → 时间戳补丁会冲突，两块**（v0.12.2 实测冲突；v0.13.0 自动合并通过；
    v0.17.0 又回到冲突：上游那一版仍是老的「一条消息只显示最后一个时间戳 + `isStreaming` 判定」循环，
    取我们那两行即可，别把循环抄回来）。原因：
@@ -131,6 +158,8 @@ lib/types.ts
    校验：`git grep -n showTimestamp components/ChatWindow.tsx` 只剩「options 声明 / 我们的赋值 /
    options 覆盖 / 传给 MessageView」四处，且文件里不再有冲突标记。已开 rerere，第二次会自动重放——
    但**只用 rerere 自动结果不够，必须再跑 `tsc`**（2026-10 这次 rerere 记录的旧解只覆盖了第一块）。
+   v0.18.0 实测：**自动合并通过，没有冲突**（`messageKeys` / `withNotices` 那两块上游没再动），跑完
+   `git grep showTimestamp` 仍是 4 处。
 4. **`instrumentation-node.ts` → import 区和函数体都可能冲突，两边都要保留**。上游往这里加
    `readHttpIdleTimeoutMs()`、v0.13.0 又加了 `applyCodemodeWorkerDefault()`（`@/lib/codemode-workers`）和
    预热 pi SDK 的 `import("@earendil-works/pi-coding-agent")`，我们加 `startScheduleRunner()` /
@@ -138,6 +167,7 @@ lib/types.ts
    schedule import），解成两行并存。合并后必须是：`applyCodemodeWorkerDefault()` →
    `configureHttpDispatcher(readHttpIdleTimeoutMs())` → `startScheduleRunner()`、
    `shutdownStreams` 里先 `stopScheduleRunner()` 再关流、末尾保留 SDK 预热。
+   v0.18.0 实测：**没有冲突**（上游这期间没碰这个文件）。
 5. **`app/settings.css` / i18n / `SettingsPanel.tsx` 一般不冲突**，因为两边改的是同文件的不同行区
    （上游改 `GeneralSettings`、skill/mcp 样式；我们改 dialog 宽度、tab 布局、schedules 文案）。
    真冲突时按「两边都留」处理：schedules 那个 tab 是我们加的，不能为了省事丢掉。
@@ -152,10 +182,18 @@ lib/types.ts
      千万别把上游的整块 blockquote 文案（`chat.quoteIntro` / `chat.quoteQuestion` /
      `chat.quoteForkFailed`）也抄回来：里面有一条和我们重复的 `chat.newQuoteChat`，抄回来
      就是**重复 key**（后者静默覆盖，`tsc` 不报，构建也不报）。
+   v0.18.0 实测：i18n 三个文件全是自动合并，`SettingsPanel.tsx` / `AppShell.tsx` / `settings.css`
+   都没有冲突（上游主要在 chat / terminal / sessions 那边动）。合并后跑一遍重复 key 检查：
+   `python3` 抓每份 messages 里的 `^\s*"key":` 找 count>1，三个文件都应 0 条。
 6. **上游改名的 helper 不要自己承担**（v0.15.0 教训）。补丁 4 当年把 `handleSessionForked` 改名为
    `openCreatedSession`，结果每个提交（分支 fork、切会话、补丁 4/5/代码块入口）都要跟上游那一行
    撞一次。v0.15.0 已经改回用上游的 `handleSessionForked`，我们只多一个 `handleRunInNewSession`。
    **以后不要给上游的 helper 改名**，要新增就新增一个自己的。
+   v0.18.0 实测（新增的第二种形态）：上游给 `handleSessionForked` **加了个参数**
+   （`(newSessionId: string, session?: SessionInfo)`，来自 `029e5896 feat(sessions): fork a session whose
+   folder is gone into another folder`），前半段多了一个「fork 进另一个目录」的分支。补丁 4 撞的
+   是函数体，不是签名行。解法：**取上游的函数体（包括 `session` 参数和那个分支），只把我们的注释
+   留在上面**，不要因为“我们的版本更短”就拿我们的 —— 拿了就等于把上游的新分支删掉。
 7. **`components/SchedulesConfig.tsx` 的 i18n key 别用 `common.*`**（v0.15.0 自查发现的老 bug）。
    上游的 `common.*` 只有 `ok/language/models/skills/agents/plugins/settings`，`common.close`
    和 `common.cancel` **从上就没有**，所以我们那个关闭按钮和取消按钮一直直接把 key 当字面量渲染。
@@ -166,6 +204,7 @@ lib/types.ts
    `package-lock.json` 也跟着动。`local-deploy.sh` 自己会 `npm install`，但**想先跑 `tsc`/`lint` 就必须
    先手动 `npm install`**：拿旧 `node_modules` 跑出来的报错（尤其是 eslint 规则变化、SDK 类型签名）会
    把你骗去改不相干的代码。顺序固定成：`npm install` → `tsc` → `lint` → 部署。
+   v0.18.0 实测：pi 抬到 1.6.0、next 抬到 16.4.6（`next build` 的输出头会写版本号，可以顺手核对）。
 
 ### rebase 之后的自查清单（不看 conflict，看结果）
 
@@ -189,6 +228,8 @@ bash scripts/local-deploy.sh --with-tests                        # 全量测试 
   当 error，撞了我们 `SchedulesConfig` 里的 `useMemo(() => new Date(Date.now() + 10*60*1000))`。
   已改成在点击「一次性」按钮时才算（语义也更对：默认值是「打开表单后 10 分钟」）。
   **注意：这条只在 `npm install` 拉到新依赖之后才会出现**，先跑 lint 再动手改别的不相干代码。
+- v0.18.0 这次没有 tsc / lint 报错，但 `git grep` 这条自查抓到了东西：解完三个补丁后 ChatWindow 里
+  应该**一条 `quotedSelection` 都没有**（见坑 0）。
 
 `npm test` 的偶发超时（都是整包并行跑才出，单独跑就过）：
 
@@ -196,9 +237,16 @@ bash scripts/local-deploy.sh --with-tests                        # 全量测试 
   （15s 超时，单独跑 3~6s 通过；v0.13.0 实测）。
 - `lib/mcp-host.integration.test.mjs` 的 `a stdio server that cannot start is failed with what it
   wrote to stderr`（断言拿到 `connecting` 而不是 `failed`，单独跑 275ms 通过；v0.15.0 实测）。
+- `lib/mcp-test.test.mjs` 的 `a server that never answers is stopped at the deadline, and the answer
+  does not wait for it to exit`（断言拿到 `undefined` 而不是 `hang fixture waiting`，整包并行时 906ms
+  就失败，单独跑 21 个用例全过、连跑两次都过；v0.18.0 实测）。
+- `lib/plugin-updates.test.mjs` 的 `a project .npmrc cannot send the web password to the registry it
+  names`（子进程 npm 冷启动 7s，最后报的却是去 `registry.npmjs.org` 查 `pi-web-update-probe` 得到
+  E404、state 成了 `error` 而不是 `update-available`；单独跑 3 次都 1.4s 通过。这条要**真连 npm
+  子进程**，机器忙/网络冷的时候会跑偏；v0.18.0 实测）。
 
-两个都先单独 `node --test <文件>` 复跑确认，别当成回归；确认是偶发就重跑全量
-（v0.15.0 第二次 3306 通过 / 0 失败）。注意 `set -e` 会让测试失败中断部署，
+四条都先单独 `node --test <文件>` 复跑确认，别当成回归；确认是偶发就继续往下走（v0.15.0 第二次 3306
+通过 / 0 失败，v0.18.0 全量 3687 用例只剩上面四条、逐条单跑全过）。注意 `set -e` 会让测试失败中断部署，
 这一步挂了就还没构建、没重启，线上仍是旧版本。
 
 ## 同步上游新版本（runbook）
@@ -218,7 +266,7 @@ git checkout main && git merge --ff-only upstream/main && git push origin main
 #    动手前先确保 local 工作区是干净的：有未提交的 fork 改动就先 commit，不然会跟着 rebase 跑
 git status --short
 git checkout local
-git rebase v0.17.0
+git rebase v0.18.0
 #   冲突：改完 → git add <file> → git rebase --continue
 #   已开启 rerere，以前解决过的冲突会自动重放
 #   想放弃：git rebase --abort
@@ -232,7 +280,7 @@ npm run lint
 scripts/local-deploy.sh --with-tests
 
 # 5) 更新基准标签并推送
-git tag -f local-base v0.17.0
+git tag -f local-base v0.18.0
 git push --force-with-lease origin local
 git push --force origin local-base   # 基准标签是移动的，必须 force
 ```
