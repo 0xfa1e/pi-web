@@ -80,7 +80,7 @@ git diff --stat local-base..local       # 补丁改动面
 
 ### 改动面
 
-以 `v0.18.0` 为基准，**修改**了 22 个文件（其余都是新增）：
+以 `v0.20.0` 为基准，**修改**了 22 个文件（其余都是新增）：
 
 ```
 AGENTS.md                            app/settings.css
@@ -123,6 +123,9 @@ lib/types.ts
      （否则「组件里有按钮、但没人接线」这种断链测试照样绿）。
    - 自查：`git grep -n "quotedSelection\|quoteCopied" components/ChatWindow.tsx` 应当**一条都没有**；
      有残留就是「我们那边」被抄回来了，`tsc` 会报那几个名字不存在。
+   - 自查（同上，但看接手方）：`git grep -n "onRunInNewSession\|onNewScheduledTask" components/ChatWindow.tsx`
+     必须既有 props 声明、又有传给组件的那几行 —— 只有声明没有传就是断链。
+   v0.20.0 实测：三个补丁全是自动合并（上游这期间没动这个组件），上面两条自查都干净。
 
 1. **`components/AppShell.tsx` → `handleOpenSession` 会被上游删掉**（实测于 v0.12.1）。上游
    `311a901 feat(agents): view sub-agent work in a right-panel tab` 把 `onOpenSession` 换成了
@@ -131,6 +134,13 @@ lib/types.ts
    把这个 helper 重新加回来，并接到 SettingsPanel 的 `onOpenSession` 上。**这个断链不会产生冲突**
    —— 补丁能干净应用，然后 `tsc` 报 `Cannot find name 'handleOpenSession'`。所以 rebase 之后
    **必须跑一次 `tsc`**，不能只看「没有 conflict」。
+   v0.20.0 实测（第二种形态，会真冲突）：上游的 `feat(files)` 系列在同一片 import 区把
+   `./file-tab-state` 的名单加长了（`dropDeletedFileTabs` / `retargetFileTabId` / `retargetFileTabs`），
+   而补丁 4/5/6 的提交要在这一行旁边插 `SelectionActionsContext` 的 import，于是**补丁 3
+   （`offer the selection actions on a code block header`）在 import 块上冲突**。
+   解法：**取上游那一行**（名单一个都不能少，否则 `tsc` 报名字不存在），把我们的
+   `import { SelectionActionsContext, … } from "./selection-actions"` 单独留在下面一行。
+   禁止图省事拿「我们那边」的短名单。
 2. **`components/ChatWindow.tsx` → `ChatWindow` 的 props 解构行会冲突，而且是两处**（v0.13.0 实测）。
    上游给 props 加了字段（v0.12.1→v0.12.2 是 `withNotices` 相关，v0.13.0 是
    `onDebugSnapshotReaderChange`），而我们的补丁 4 / 补丁 5 也在同一行插 `onRunInNewSession` /
@@ -147,6 +157,7 @@ lib/types.ts
    props 行，注释字段一个都不能比上游少。
    v0.18.0 实测：这一行**自动合并通过了**（上游没在这期间改 props 签名，我们的 hunk 直接应用）。
    所以这条坑现在的判断方式是「看 tsc」，不是「看有没有冲突」。
+   v0.20.0 实测：同样自动合并通过（上游这期间没碰 props 签名），`onSessionEnded` 还在。
 3. **`components/ChatWindow.tsx` → 时间戳补丁会冲突，两块**（v0.12.2 实测冲突；v0.13.0 自动合并通过；
    v0.17.0 又回到冲突：上游那一版仍是老的「一条消息只显示最后一个时间戳 + `isStreaming` 判定」循环，
    取我们那两行即可，别把循环抄回来）。原因：
@@ -160,6 +171,7 @@ lib/types.ts
    但**只用 rerere 自动结果不够，必须再跑 `tsc`**（2026-10 这次 rerere 记录的旧解只覆盖了第一块）。
    v0.18.0 实测：**自动合并通过，没有冲突**（`messageKeys` / `withNotices` 那两块上游没再动），跑完
    `git grep showTimestamp` 仍是 4 处。
+   v0.20.0 实测：同样自动合并通过，仍是 4 处（上游这期间只动 `turnDurationMs` 这类 options）。
 4. **`instrumentation-node.ts` → import 区和函数体都可能冲突，两边都要保留**。上游往这里加
    `readHttpIdleTimeoutMs()`、v0.13.0 又加了 `applyCodemodeWorkerDefault()`（`@/lib/codemode-workers`）和
    预热 pi SDK 的 `import("@earendil-works/pi-coding-agent")`，我们加 `startScheduleRunner()` /
@@ -168,6 +180,7 @@ lib/types.ts
    `configureHttpDispatcher(readHttpIdleTimeoutMs())` → `startScheduleRunner()`、
    `shutdownStreams` 里先 `stopScheduleRunner()` 再关流、末尾保留 SDK 预热。
    v0.18.0 实测：**没有冲突**（上游这期间没碰这个文件）。
+   v0.20.0 实测：**没有冲突**，顺序仍然是 codemode / dispatcher / `startScheduleRunner()`。
 5. **`app/settings.css` / i18n / `SettingsPanel.tsx` 一般不冲突**，因为两边改的是同文件的不同行区
    （上游改 `GeneralSettings`、skill/mcp 样式；我们改 dialog 宽度、tab 布局、schedules 文案）。
    真冲突时按「两边都留」处理：schedules 那个 tab 是我们加的，不能为了省事丢掉。
@@ -185,6 +198,16 @@ lib/types.ts
    v0.18.0 实测：i18n 三个文件全是自动合并，`SettingsPanel.tsx` / `AppShell.tsx` / `settings.css`
    都没有冲突（上游主要在 chat / terminal / sessions 那边动）。合并后跑一遍重复 key 检查：
    `python3` 抓每份 messages 里的 `^\s*"key":` 找 count>1，三个文件都应 0 条。
+   v0.20.0 实测：i18n 三个文件、`SettingsPanel.tsx`、`settings.css` 全自动合并，重复 key 0 条；
+   **但 `app/sidebar.css` 冲突了**（新形态）：上游 `25425543 refactor(sidebar): two row sizes for the
+   session list and the file tree` 在我们那片规则旁边加了一行注释，补丁 7 的
+   `.session-tree-summary-dot.is-failed` 插在同一处。解法是**两边都留**：上游那行注释照抄，
+   我们的红点规则放它前面。解完顺手 `git grep -n "is-failed" app/sidebar.css`，应当是
+   pinned-dot / summary-dot 两处；行内那个红点用的是自己的 `.session-tree-failed`（它跟被隐藏的
+   `.session-tree-unread` 同一个写法），`git grep -n "session-tree-failed" app/sidebar.css` 另有两处
+   （一条用在上游那边、一条是我们的定义）。缺哪一处都算丢了一半补丁。
+   另：`SessionTree.tsx` / `lib/session-tree.ts` / `lib/session-list-scanner.ts` 这些补丁 7 的主战场
+   在 v0.20.0 的 sidebar 重构里仍是自动合并，不需要人工介入。
 6. **上游改名的 helper 不要自己承担**（v0.15.0 教训）。补丁 4 当年把 `handleSessionForked` 改名为
    `openCreatedSession`，结果每个提交（分支 fork、切会话、补丁 4/5/代码块入口）都要跟上游那一行
    撞一次。v0.15.0 已经改回用上游的 `handleSessionForked`，我们只多一个 `handleRunInNewSession`。
@@ -205,6 +228,7 @@ lib/types.ts
    先手动 `npm install`**：拿旧 `node_modules` 跑出来的报错（尤其是 eslint 规则变化、SDK 类型签名）会
    把你骗去改不相干的代码。顺序固定成：`npm install` → `tsc` → `lint` → 部署。
    v0.18.0 实测：pi 抬到 1.6.0、next 抬到 16.4.6（`next build` 的输出头会写版本号，可以顺手核对）。
+   v0.20.0 实测：pi 抬到 1.7.0（`chore(deps): upgrade pi to 1.7.0`），next 仍是 16.4.6。
 
 ### rebase 之后的自查清单（不看 conflict，看结果）
 
@@ -213,6 +237,8 @@ npm install                                                      # 先对齐依�
 node_modules/.bin/tsc --noEmit                                   # 断链 + 重复 JSX 属性只有它抓得住
 git grep -n "<<<<<<<\|>>>>>>>" -- '*.ts' '*.tsx' '*.css'          # 别把冲突标记带进构建
 git grep -n showTimestamp components/ChatWindow.tsx             # 应为 4 处
+git grep -n "is-failed" app/sidebar.css                           # 补丁 7：应为 2 处（pinned / summary）
+git grep -n "session-tree-failed" app/sidebar.css                 # 还有 2 处：行内红点 .session-tree-failed 及其规则
 npm run lint                                                     # react-hooks/purity 等
 bash scripts/local-deploy.sh --with-tests                        # 全量测试 + 构建 + 重启
 ```
@@ -230,6 +256,8 @@ bash scripts/local-deploy.sh --with-tests                        # 全量测试 
   **注意：这条只在 `npm install` 拉到新依赖之后才会出现**，先跑 lint 再动手改别的不相干代码。
 - v0.18.0 这次没有 tsc / lint 报错，但 `git grep` 这条自查抓到了东西：解完三个补丁后 ChatWindow 里
   应该**一条 `quotedSelection` 都没有**（见坑 0）。
+- v0.20.0 这次 tsc / lint 也都干净（两处冲突都是纯增行，按坑 1 / 坑 5 的规矩解），`git grep` 那几条
+  自查（`showTimestamp` 4 处、ChatWindow 里无 `quotedSelection`、`sidebar.css` 的失败红点规则在位）全过。
 
 `npm test` 的偶发超时（都是整包并行跑才出，单独跑就过）：
 
@@ -266,7 +294,7 @@ git checkout main && git merge --ff-only upstream/main && git push origin main
 #    动手前先确保 local 工作区是干净的：有未提交的 fork 改动就先 commit，不然会跟着 rebase 跑
 git status --short
 git checkout local
-git rebase v0.18.0
+git rebase v0.20.0
 #   冲突：改完 → git add <file> → git rebase --continue
 #   已开启 rerere，以前解决过的冲突会自动重放
 #   想放弃：git rebase --abort
@@ -280,7 +308,10 @@ npm run lint
 scripts/local-deploy.sh --with-tests
 
 # 5) 更新基准标签并推送
-git tag -f local-base v0.18.0
+#    这步必须真做：v0.19.0 那次 rebase 完忘了动标签，`local-base` 在 v0.17.0 上挂了两个版本，
+#    期间 `git log local-base..local` 会把上游提交当成我们的补丁列出来（v0.20.0 已纠正）。
+#    推之前先对一下：`git log --oneline main..local` 应该只剩我们的 23 条。
+git tag -f local-base v0.20.0
 git push --force-with-lease origin local
 git push --force origin local-base   # 基准标签是移动的，必须 force
 ```
