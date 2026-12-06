@@ -186,6 +186,23 @@ function isMember(family: SessionFamily, sessionId: string | null): boolean {
 }
 
 /**
+ * Whether the family's last run failed and nobody has looked since: its newest
+ * reply carries pi's `error` stop reason, and no read covers the session as it
+ * stands. `uiState.readAt` is stamped when someone actually at the page opens a
+ * session (`lib/user-attention.ts`), the same read that clears an unread dot;
+ * opening the failed session is therefore enough to drop this one, while the
+ * error stays in the transcript and `lastError` stays on the row until the next
+ * run replaces it. An unparsable `modified` counts as unread, like elsewhere.
+ */
+function unseenFailure(root: SessionInfo, state: SessionUiState): boolean {
+  if (root.lastError === undefined) return false;
+  const readAt = state.readAt && Object.hasOwn(state.readAt, root.id) ? finiteNumber(state.readAt[root.id]) : null;
+  if (readAt === null) return true;
+  const modified = Date.parse(root.modified);
+  return Number.isNaN(modified) || readAt < modified;
+}
+
+/**
  * archivedAt set AND no family member running AND (root.detailsPending OR
  * archivedAt >= Date.parse(root.modified)). A summary row (detailsPending)
  * carries only stat metadata, so its time is not trusted to un-archive; an
@@ -283,30 +300,35 @@ function familyStatus(family: SessionFamily, input: FamilyFlagsInput): SidebarFa
   return {
     running,
     awaiting: input.awaitingIds ? anyMemberIn(family, input.awaitingIds) : false,
-    // The newest reply in the family's root failed; a run under way is not past
-    // yet, so it holds the slot (its own spinner) until it ends.
-    errored: !running && family.root.lastError !== undefined,
+    // The newest reply in the family's root failed and nobody has read the
+    // session since; a run under way is not past yet, so it holds the slot (its
+    // own spinner) until it ends.
+    errored: !running && unseenFailure(family.root, input.uiState),
     unread: anyMemberIn(family, input.unreadIds),
     selected: isMember(family, input.selectedSessionId),
     transient: family.root.transient === true,
   };
 }
 
-/** What a folded header says about its families, in the rows' right-column order. */
+/**
+ * What a folded header says about its families, in the rows' right-column order.
+ * Counted through familyStatus, so a header can never disagree with the rows it
+ * stands for (a read failure clears on both, an awaiting run is no extra one).
+ */
 function activityCounts(
   families: readonly SessionFamily[],
-  input: Pick<SessionTreeInput, "runningIds" | "awaitingIds" | "unreadIds">,
+  input: FamilyFlagsInput,
 ): { running: number; awaiting: number; errored: number; unread: number } {
   let running = 0;
   let awaiting = 0;
   let errored = 0;
   let unread = 0;
   for (const family of families) {
-    const runs = anyMemberIn(family, input.runningIds);
-    if (input.awaitingIds && anyMemberIn(family, input.awaitingIds)) awaiting++;
-    else if (runs) running++;
-    else if (family.root.lastError !== undefined) errored++;
-    if (anyMemberIn(family, input.unreadIds)) unread++;
+    const status = familyStatus(family, input);
+    if (status.awaiting) awaiting++;
+    else if (status.running) running++;
+    else if (status.errored) errored++;
+    if (status.unread) unread++;
   }
   return { running, awaiting, errored, unread };
 }
@@ -388,11 +410,10 @@ function sessionRow(
  * one (those that show anyway do not use up the click), or all that are left,
  * and a long project never mounts all of its rows at once.
  *
- * A failure shows for a reason running and unread do not: those clear
- * themselves, a failure waits for the next run in that session. It is here
- * because the group's badge counts every failed family, hidden or not, and a
- * count with no row behind it is worse than the extra row; a session the user
- * resumes or archives leaves the set.
+ * A failure is here because the row is the only place to acknowledge it: the
+ * group's badge counts every failed family, hidden or not, and a count with no
+ * row behind it is worse than the extra row. Like an unread family it leaves
+ * the set once someone opens it, or on the next run.
  */
 function visibleFamilies(
   families: readonly SessionFamily[],
