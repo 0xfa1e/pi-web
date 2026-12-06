@@ -323,9 +323,9 @@ a.session-tree-main {
 }
 
 /* A run that ended in an error (pi's own stop reason, the one the chat shows in
-   red): the finished row's dot, in that red, without the unread ring. It is a
-   fact about what is in the session, not a live call, so it does not breathe;
-   the next run's reply takes it away. */
+   red): the finished row's dot, in that red, without the unread ring. It is not
+   a live call, so it does not breathe; opening the session takes it away, as it
+   takes an unread dot, and so does the next run. */
 .session-tree-failed {
   flex: none;
   width: 6px;

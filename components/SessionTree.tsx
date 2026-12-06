@@ -643,8 +643,8 @@ const SessionRowView = memo(function SessionRowView({
     metaTitle = t("sidebar.agentRunning");
   } else if (status.errored) {
     // The session's newest reply is a failed run (pi's own stop reason, the one
-    // the chat shows in red): the dot a finished run leaves behind, in red, and
-    // what pi said in the tooltip. The next run replaces it.
+    // the chat shows in red), and nobody has opened the session since: the dot a
+    // finished run leaves behind, in red, with what pi said in the tooltip.
     const label = t("sidebar.runFailed");
     meta = <span className="session-tree-failed" role="img" aria-label={label} />;
     metaState = " is-failed";

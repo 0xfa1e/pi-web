@@ -285,7 +285,8 @@ export interface SessionInfo {
   /**
    * The newest assistant message ended on pi's own `error` stop reason: what pi
    * said about it (`""` when it wrote no message), for the sidebar's failed-run
-   * dot and its tooltip. The next run replaces it.
+   * dot and its tooltip. The dot clears when the session is read; this stays
+   * until the next run replaces it.
    */
   lastError?: string;
   /** True while the sidebar has only header/stat metadata for this session. */
