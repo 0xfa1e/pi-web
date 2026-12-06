@@ -479,3 +479,31 @@ scripts/local-deploy.sh --stop-during-build   # 构建期间先停服务（不�
 - `kickstart` **不会重新读 plist**，只按 launchd 内存里的定义重启；改 plist 必须 `bootout` + `bootstrap`。
 - `npm run dev`（Turbopack）和 `npm run build`（webpack）不要共用同一个 `.next`。
 - 已开启 `rerere.enabled` / `rerere.autoupdate`：补丁队列反复 rebase 的冲突只解一次。
+
+### 远程（Linux）服务器：`scripts/local-deploy.sh` 只能借用前半段
+
+`booklist-server`（101.47.18.174，源码 `/root/pi-web`，systemd `pi-web.service`，`127.0.0.1:30141`
+由 Caddy 443 反代到 `https://101-47-18-174.sslip.io`）上，脚本的重启段用的是 `launchctl`，跑不了。
+照它的顺序手动做：
+
+```bash
+ssh booklist-server 'cd /root/pi-web
+  git branch -f backup/local-pre-vX local            # 先留回滚点
+  git fetch origin --tags && git reset --hard origin/local
+  git tag -f local-base vX                           # fetch 会因标签移动被拒，必须 force
+  npm install
+  systemctl stop pi-web && rm -rf .next             # ← 关键，见下
+  node_modules/.bin/tsc --noEmit && npm run lint
+  npm run build
+  systemctl start pi-web && sleep 8 && systemctl is-active pi-web'
+# 健康检查：/ 回 307（跳 /login）、/login 200；外网 https://101-47-18-174.sslip.io 也是 307
+```
+
+**`rm -rf .next` 这步不能省（v0.21.0 实测踩到）**：旧 `.next` 里有上一版生成的 route 类型
+（`.next/types/app/api/<route>/route.ts`）。上游删掉某个 API 路由（这次是 `cache-miss-notices`）之后，
+`tsc --noEmit` 会报一串 `TS2307: Cannot find module '../../../app/api/cache-miss-notices/route.js'`
+——**源码是干净的，是构建产物在报旧路由**。先删 `.next` 再跑 tsc，报错就没了；别去改 tsconfig 的
+`exclude` 把它盖住。
+
+停服窗口 ≈ 构建时间（这台 4 核机器 v0.17.0→v0.21.0 约 3 分 47 秒），**先看一眼有没有人在用**
+（`journalctl -u pi-web --since "10 minutes ago"` + `ps -o pcpu -p <MainPID>`）再动手。
