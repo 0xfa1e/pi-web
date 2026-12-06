@@ -338,14 +338,55 @@ bash scripts/local-deploy.sh --with-tests                        # 全量测试 
 
 **v0.20.0 新增一类「跟本机环境绑定、不是偶发」的失败：`lib/subagent-package-scope.integration.test.mjs`
 的 9 个 `package scope (…) on spawn, reload, live resume and RPC reopen`。** 断言期望 5 个 skill
-（`ask-user` / `plain-skill` / `project-notes` / `reference-only` / `user-notes`），实际拿到的是本机
-`~/.pi/agent/skills` 里那一百来个（`lark-*` / `paseo*` / `remotion-*` …）：测试把
-`PI_CODING_AGENT_DIR` 指到临时目录，但 pi 1.7.0 起解析 skill 时仍然并进了用户级目录。**证据是干净的
-`v0.20.0` worktree 里同 9 条一样失败**（`git worktree add /tmp/clean v0.20.0` + 软链 `node_modules`
-再单跑该文件），所以不是我们补丁的回归，单跑也不会过（和上面四条偶发不同）。
+（`ask-user` / `plain-skill` / `project-notes` / `reference-only` / `user-notes`），实际拿到 100 个。
 
-因此 v0.20.0 起 `scripts/local-deploy.sh --with-tests` 在本机必然红：全量 3906 用例 = 3893 过、
-11 失败（9 条 package scope + 上面两条偶发）。做法是**先跑一遍全量看清失败清单**，把偶发那两条单跑
+**机制（v0.21.0 查清，以前写的「仍并进了用户级目录」是含糊的）**：pi 1.8.0 起 skill 有**两个**用户级
+自动发现根，测试只隔离了其中一个：
+
+| 根 | 受谁控制 | 测试隔离了吗 |
+|---|---|---|
+| `<agentDir>/skills`（= `~/.pi/agent/skills`） | `PI_CODING_AGENT_DIR` | 是，指向临时目录即生效 |
+| **`~/.agents/skills`** | `getHomeDir()` 硬算 | **否**，与 `PI_CODING_AGENT_DIR` 无关 |
+
+SDK 里就是这两行（`node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/*.js`，
+`addAutoDiscoveredResources`）：
+
+```js
+userDirs = { skills: join(globalBaseDir, "skills"), … }            // globalBaseDir = agentDir
+… addResources("skills", collectAutoSkillEntries(userDirs.skills, "pi"), …)
+let userAgentsSkillsDir = join(getHomeDir(), ".agents", "skills");  // ← 隔离不到的那个
+… addResources("skills", collectAutoSkillEntries(userAgentsSkillsDir, "agents"), …)
+```
+
+`getHomeDir()` 读 `HOME`，**不读** `PI_CODING_AGENT_DIR`。所以本机 `~/.agents/skills` 里 100 个装好的
+skill 全被灌进子代理，`assert.deepEqual(names, 5 个)` 必定红。
+
+**本机实测数据（可复现）**：失败时 `actual` 恰好 100 条 = `~/.agents/skills` 的 94 条 +
+测试自建的 6 条（5 个期望值 + `shanyin-director-master` 目录名与 `name: director-master` 不一致）；
+而 `~/.pi/agent/skills` 的 56 条**一个都没漏进去** —— 证明隔离对 agentDir 有效，只有 `.agents` 这条路
+没被测试覆盖。决定性实验：
+
+```bash
+FAKE=$(mktemp -d); HOME=$FAKE node --experimental-strip-types \
+  --test lib/subagent-package-scope.integration.test.mjs   # → 10 pass / 0 fail
+```
+
+干净 `v0.21.0` worktree 里同样 9 红，也是因为差异在 `HOME` 而不在代码。
+
+**结论：不是我们 skill 目录「坏了」，是它放在了 pi 的第二个用户级根上。** `~/.agents/skills` 现况：
+104 个目录 / 65MB / 每个都有 `SKILL.md` 且 `name`/`description` 齐全（无损坏），只是
+`~/.pi/agent/skills` 与它**有 36 个同名重装**（`lark-*` 全家、`huashu-*`、`glasser`、`darwin-skill`、
+`money-keywords`、`scrapling-official`、`viral-video-analyzer`），两份各占 prompt 与维护成本。
+
+**处理办法（不要改测试、不要搬走用户的 skill）**：这类「断言集合恰好等于 N」的用例单跑时套隔离 HOME：
+`HOME=$(mktemp -d) node --test <file>`；全量 `npm test` / `--with-tests` 仍会红，就按上面的流程
+（全量留清单 → 偶发单跑确认 → 干净 worktree 证明）然后不带 `--with-tests` 部署。
+`HOME=$(mktemp -d)` 不能套在整个 `npm test` / `local-deploy.sh` 上：`npm install` 与
+`plugin-updates` 那些用例要真 npm cache，冷 HOME 会换一批假失败。
+
+因此 v0.20.0 起 `scripts/local-deploy.sh --with-tests` 在本机必然红。v0.21.0 实测全量
+4115 用例 = 4105 过、10 失败（9 条 package scope + 0 条偶发；另 1 条 `app/status-color-contrast.test.mjs`
+报 `QuoteSelectionPopover.tsx` 用了字面 `#dc2626`，那是**真问题**，已改成 `var(--danger)`）。做法是**先跑一遍全量看清失败清单**，把偶发那两条单跑
 确认能过，9 条 package scope 用干净 worktree 证明是上游/环境问题，然后不带 `--with-tests` 正式部署
 （脚本自己仍会跑 tsc / eslint）。不要为了让它变绿去改测试，也不要长期把 `--with-tests` 摘掉。
 
