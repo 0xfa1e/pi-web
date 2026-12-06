@@ -277,6 +277,19 @@ bash scripts/local-deploy.sh --with-tests                        # 全量测试 
 通过 / 0 失败，v0.18.0 全量 3687 用例只剩上面四条、逐条单跑全过）。注意 `set -e` 会让测试失败中断部署，
 这一步挂了就还没构建、没重启，线上仍是旧版本。
 
+**v0.20.0 新增一类「跟本机环境绑定、不是偶发」的失败：`lib/subagent-package-scope.integration.test.mjs`
+的 9 个 `package scope (…) on spawn, reload, live resume and RPC reopen`。** 断言期望 5 个 skill
+（`ask-user` / `plain-skill` / `project-notes` / `reference-only` / `user-notes`），实际拿到的是本机
+`~/.pi/agent/skills` 里那一百来个（`lark-*` / `paseo*` / `remotion-*` …）：测试把
+`PI_CODING_AGENT_DIR` 指到临时目录，但 pi 1.7.0 起解析 skill 时仍然并进了用户级目录。**证据是干净的
+`v0.20.0` worktree 里同 9 条一样失败**（`git worktree add /tmp/clean v0.20.0` + 软链 `node_modules`
+再单跑该文件），所以不是我们补丁的回归，单跑也不会过（和上面四条偶发不同）。
+
+因此 v0.20.0 起 `scripts/local-deploy.sh --with-tests` 在本机必然红：全量 3906 用例 = 3893 过、
+11 失败（9 条 package scope + 上面两条偶发）。做法是**先跑一遍全量看清失败清单**，把偶发那两条单跑
+确认能过，9 条 package scope 用干净 worktree 证明是上游/环境问题，然后不带 `--with-tests` 正式部署
+（脚本自己仍会跑 tsc / eslint）。不要为了让它变绿去改测试，也不要长期把 `--with-tests` 摘掉。
+
 ## 同步上游新版本（runbook）
 
 ```bash
