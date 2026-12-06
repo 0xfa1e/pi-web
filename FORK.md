@@ -126,6 +126,7 @@ lib/types.ts
    - 自查（同上，但看接手方）：`git grep -n "onRunInNewSession\|onNewScheduledTask" components/ChatWindow.tsx`
      必须既有 props 声明、又有传给组件的那几行 —— 只有声明没有传就是断链。
    v0.20.0 实测：三个补丁全是自动合并（上游这期间没动这个组件），上面两条自查都干净。
+   v0.21.0 实测：仍是自动合并（`QuoteSelectionPopover.tsx` 上游只加了 `cwd` 相关无关改动）。
 
 1. **`components/AppShell.tsx` → `handleOpenSession` 会被上游删掉**（实测于 v0.12.1）。上游
    `311a901 feat(agents): view sub-agent work in a right-panel tab` 把 `onOpenSession` 换成了
@@ -141,6 +142,13 @@ lib/types.ts
    解法：**取上游那一行**（名单一个都不能少，否则 `tsc` 报名字不存在），把我们的
    `import { SelectionActionsContext, … } from "./selection-actions"` 单独留在下面一行。
    禁止图省事拿「我们那边」的短名单。
+   v0.21.0 实测：同一片 import 区**又冲突一次**（补丁 3 遇到的是 `feat(chat): offer the selection
+   actions on a code block header` 的插入点）。上游这边多的是 `LongLivedUiTab` / `LONG_LIVED_UI_TAB_PREFIX`
+   / `movePanelTab, orderPanelTabs, panelTabAfterClosing` / `isAudioPath, isVideoPath` /
+   `dropDeletedFileTabs, movedFilePath, …, updateKeptFileTabIds` / `dropFileDrafts, …`，我们的只有
+   `SelectionActionsContext`。解法不变：**取上游整块，再追加我们那一行**。
+   `components/MermaidBlock.tsx` 同时冲突（我们的 `useSelectionActions` import + 上游把
+   `usePrismLanguage` 改名成 `usePrismLanguages`），同样是「上游整块 + 我们一行」。
 2. **`components/ChatWindow.tsx` → `ChatWindow` 的 props 解构行会冲突，而且是两处**（v0.13.0 实测）。
    上游给 props 加了字段（v0.12.1→v0.12.2 是 `withNotices` 相关，v0.13.0 是
    `onDebugSnapshotReaderChange`），而我们的补丁 4 / 补丁 5 也在同一行插 `onRunInNewSession` /
@@ -158,6 +166,16 @@ lib/types.ts
    v0.18.0 实测：这一行**自动合并通过了**（上游没在这期间改 props 签名，我们的 hunk 直接应用）。
    所以这条坑现在的判断方式是「看 tsc」，不是「看有没有冲突」。
    v0.20.0 实测：同样自动合并通过（上游这期间没碰 props 签名），`onSessionEnded` 还在。
+   v0.21.0 实测（**大重构，两个补丁各撞一次**）：上游把六个回调 prop
+   （`onBranchDataChange` / `onSystemPromptChange` / `onSystemToolsChange` / `onSystemInfoLoaderChange` /
+   `onDebugSnapshotReaderChange` / `onSessionStatsChange` + `onContextUsageChange`）合并成了
+   `onToolbarFeed` / `onLongLivedUiFeed` 两个 feed prop。所以「我们那边」的整行现在**全是上游已删的旧
+   名字**，拿它当底稿会把它们抄回来（`tsc` 会报，但更隐蔽的是 `onContextUsageChange` 之类可能还能
+   编译）。规矩照旧：**从上游那一行重抄，只插 `onRunInNewSession` / `onNewScheduledTask`**。
+   自动化写法（可复用）：取 HEAD 侧整行 → 依次
+   `replace('quoteSelectionEnabled = false,', '<我们的 prop>, quoteSelectionEnabled = false,')`，
+   **白名单只放我们自己的两个 prop**，不要写成「我们独有的都加」——那正好把上游删掉的老 prop 全捞回来
+   （本会话第一遍就是这么错的，靠 `git checkout -m` 重来一遍才修掉）。
 3. **`components/ChatWindow.tsx` → 时间戳补丁会冲突，两块**（v0.12.2 实测冲突；v0.13.0 自动合并通过；
    v0.17.0 又回到冲突：上游那一版仍是老的「一条消息只显示最后一个时间戳 + `isStreaming` 判定」循环，
    取我们那两行即可，别把循环抄回来）。原因：
@@ -172,6 +190,7 @@ lib/types.ts
    v0.18.0 实测：**自动合并通过，没有冲突**（`messageKeys` / `withNotices` 那两块上游没再动），跑完
    `git grep showTimestamp` 仍是 4 处。
    v0.20.0 实测：同样自动合并通过，仍是 4 处（上游这期间只动 `turnDurationMs` 这类 options）。
+   v0.21.0 实测：自动合并通过，仍是 4 处。
 4. **`instrumentation-node.ts` → import 区和函数体都可能冲突，两边都要保留**。上游往这里加
    `readHttpIdleTimeoutMs()`、v0.13.0 又加了 `applyCodemodeWorkerDefault()`（`@/lib/codemode-workers`）和
    预热 pi SDK 的 `import("@earendil-works/pi-coding-agent")`，我们加 `startScheduleRunner()` /
@@ -181,6 +200,8 @@ lib/types.ts
    `shutdownStreams` 里先 `stopScheduleRunner()` 再关流、末尾保留 SDK 预热。
    v0.18.0 实测：**没有冲突**（上游这期间没碰这个文件）。
    v0.20.0 实测：**没有冲突**，顺序仍然是 codemode / dispatcher / `startScheduleRunner()`。
+   v0.21.0 实测：**import 区冲突了**（上游把 `exitWithLauncher, ignoreClosedOutput` 从别处挪到了这里，
+   顶上正好是我们的 `startScheduleRunner, stopScheduleRunner` 那行）。解成两行并存，函数体没冲突。
 5. **`app/settings.css` / i18n / `SettingsPanel.tsx` 一般不冲突**，因为两边改的是同文件的不同行区
    （上游改 `GeneralSettings`、skill/mcp 样式；我们改 dialog 宽度、tab 布局、schedules 文案）。
    真冲突时按「两边都留」处理：schedules 那个 tab 是我们加的，不能为了省事丢掉。
@@ -208,6 +229,21 @@ lib/types.ts
    （一条用在上游那边、一条是我们的定义）。缺哪一处都算丢了一半补丁。
    另：`SessionTree.tsx` / `lib/session-tree.ts` / `lib/session-list-scanner.ts` 这些补丁 7 的主战场
    在 v0.20.0 的 sidebar 重构里仍是自动合并，不需要人工介入。
+   v0.21.0 实测（新形态，**i18n 冲突的成因变了**）：上游把 `en.ts` 拆成了
+   `export const enMessages = { … } satisfies Record<string, string>` + `messages: enMessages`，
+   而 zh-CN / zh-TW / ko 仍是内联 `messages: { … }`。我们的补丁还在旧结构里往整对象插 key，于是
+   `en.ts` 每次冲突、而且冲突区间长得离谱（1908–2895 行）。**正确解法不是「两边都留」**：
+   1) 取上游那半边（`} satisfies …` 及其后的 `enLocale` 定义），让内联对象整块消失；
+   2) 把我们的 key 追加到 `enMessages` 的收尾 `} satisfies Record<string, string>;` 之前；
+   3) 用 `git show :3:lib/i18n/messages/en.ts` 抓「入站提交版」的 key 集合减去当前文件的 key 集合，
+      差集就是要补的 key（`rebase` 时 `:2` 是上游、`:3` 是我们的提交）。
+   zh-CN / zh-TW 这两次都自动合并，但**合并完必须重新比对一遍 key 数量**（上游新增了 4 个非 fork 的
+   key，自动合并会把它们带进来，缺的只有我们的）。
+   另外 `SessionTree.tsx` 的 `ActivitySummary` 这次冲突：上游把 `t` 的类型从内联
+   `(key: string) => string` 换成了 `Translate`（`@/lib/i18n/types`），我们加了 `errored` 参数。
+   解成 `{ running, awaiting = 0, errored = 0, unread, t }: { …; t: Translate }`，**别留两份定义**
+   （先 `sed` 改 HEAD 半边再丢冲突块，很容易把两边都留下、或者把函数定义删掉）。
+
 6. **上游改名的 helper 不要自己承担**（v0.15.0 教训）。补丁 4 当年把 `handleSessionForked` 改名为
    `openCreatedSession`，结果每个提交（分支 fork、切会话、补丁 4/5/代码块入口）都要跟上游那一行
    撞一次。v0.15.0 已经改回用上游的 `handleSessionForked`，我们只多一个 `handleRunInNewSession`。
@@ -229,7 +265,20 @@ lib/types.ts
    把你骗去改不相干的代码。顺序固定成：`npm install` → `tsc` → `lint` → 部署。
    v0.18.0 实测：pi 抬到 1.6.0、next 抬到 16.4.6（`next build` 的输出头会写版本号，可以顺手核对）。
    v0.20.0 实测：pi 抬到 1.7.0（`chore(deps): upgrade pi to 1.7.0`），next 仍是 16.4.6。
+   v0.21.0 实测：pi 抬到 **1.8.0**，next 仍是 16.4.6。`npm install` 会报三条
+   `install-scripts blocked`（`node-pty` 的 `node-gyp rebuild`、`protobufjs`、`unrs-resolver`）；
+   `node-pty` 自带 `prebuilds/darwin-{arm64,x64}/pty.node`，**被拦不影响终端**，不用去 approve。
 
+9. **v0.21.0 新增语言包 `lib/i18n/messages/ko.ts`：每个补丁的新 key 都要补韩文**（新坑）。
+   `LocalePlugin.messages` 的类型是 `Record<MessageKey, string>`（`MessageKey` 由 `en.ts` 导出），
+   所以**少一个 key 就是 `tsc` 报错**，不是「回退英文」那么温柔。rebase 完 `tsc` 只会报第一层
+   （「is missing the following properties … and 45 more」），实际差 49 个：41 个 `schedules.*` +
+   `settings.schedules` / `chat.runInNewSession` / `chat.createdSession` / `chat.newScheduledTask` /
+   `chat.createdScheduledTask` / `sidebar.runFailed` / `sidebar.runFailedWith`。
+   做法：`python3` 从 `en.ts` 取 key→英文，逐个写韩文，插到 `ko.ts` 的 `messages: { … }` 收尾之前；
+   再用 `tsc` 兜底。自查（四份都应为 0）：
+   `python3 - <<'PY'` 比对 `en.ts` 与每份 locale 的 key 差集，`missing` / `extra` 都要空。
+   **别用「ko 缺 key 就跳过」蒙混**：`Record` 是全量类型，跳不过去。
 ### rebase 之后的自查清单（不看 conflict，看结果）
 
 ```bash
@@ -258,6 +307,16 @@ bash scripts/local-deploy.sh --with-tests                        # 全量测试 
   应该**一条 `quotedSelection` 都没有**（见坑 0）。
 - v0.20.0 这次 tsc / lint 也都干净（两处冲突都是纯增行，按坑 1 / 坑 5 的规矩解），`git grep` 那几条
   自查（`showTimestamp` 4 处、ChatWindow 里无 `quotedSelection`、`sidebar.css` 的失败红点规则在位）全过。
+- v0.21.0 这次 `tsc` 在 `ko.ts` 上报 `TS2740`（缺 49 个 key，见坑 9），补完韩文即过；lint 干净。
+  另外还多了两条断言 v0.21.0 才出现的：
+  1) **`ActivitySummary` 千万别解出两份定义**：先用 `sed` 改 HEAD 半边、再用脚本丢冲突块的做法
+     很容易把上涂那一行也改掉，结果文件里既能编译（同名重定义会报，但先改后丢可能刚好丢掉一个）
+     又难看。解完 `grep -c "export function ActivitySummary" components/SessionTree.tsx` 必为 1。
+  2) `ChatWindow` destructuring 行里 v0.21.0 已没有 `onBranchDataChange` / `onContextUsageChange` /
+     `onSystemPromptChange` / `onSystemToolsChange` / `onSystemInfoLoaderChange` /
+     `onDebugSnapshotReaderChange` / `onSessionStatsChange`（换成了 `onToolbarFeed` /
+     `onLongLivedUiFeed`），而 `onBranchDataChange` 仍出现在**函数体**里的 `onToolbarFeed` 参数对象中。
+     `grep -c onBranchDataChange components/ChatWindow.tsx` 应为 1（函数体里那个），大于 1 就是把旧 props 抄回来了。
 
 `npm test` 的偶发超时（都是整包并行跑才出，单独跑就过）：
 
@@ -307,7 +366,7 @@ git checkout main && git merge --ff-only upstream/main && git push origin main
 #    动手前先确保 local 工作区是干净的：有未提交的 fork 改动就先 commit，不然会跟着 rebase 跑
 git status --short
 git checkout local
-git rebase v0.20.0
+git rebase v0.21.0
 #   冲突：改完 → git add <file> → git rebase --continue
 #   已开启 rerere，以前解决过的冲突会自动重放
 #   想放弃：git rebase --abort
@@ -323,8 +382,9 @@ scripts/local-deploy.sh --with-tests
 # 5) 更新基准标签并推送
 #    这步必须真做：v0.19.0 那次 rebase 完忘了动标签，`local-base` 在 v0.17.0 上挂了两个版本，
 #    期间 `git log local-base..local` 会把上游提交当成我们的补丁列出来（v0.20.0 已纠正）。
-#    推之前先对一下：`git log --oneline main..local` 应该只剩我们的 23 条。
-git tag -f local-base v0.20.0
+#    推之前先对一下：`git log --oneline main..local` 应该只剩我们的补丁（v0.21.0 是 27 条：
+#    23 条老补丁 + 失败红点「读过后消失」的两条 + 两条 docs）。
+git tag -f local-base v0.21.0
 git push --force-with-lease origin local
 git push --force origin local-base   # 基准标签是移动的，必须 force
 ```
