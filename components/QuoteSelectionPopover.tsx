@@ -319,7 +319,7 @@ export function QuoteSelectionPopover({ rootRef, chatInputRef, startSideChat, cw
         <span>{t(quoteCopied ? "i18n.copied" : "i18n.copy")}</span>
       </button>
       {quoteError && !quoteInputOpen && (
-        <div role="alert" style={{ flex: "1 0 100%", maxWidth: 260, color: "#dc2626", fontSize: 12, overflowWrap: "anywhere" }}>{quoteError}</div>
+        <div role="alert" style={{ flex: "1 0 100%", maxWidth: 260, color: "var(--danger)", fontSize: 12, overflowWrap: "anywhere" }}>{quoteError}</div>
       )}
       </>}
     </div>,
